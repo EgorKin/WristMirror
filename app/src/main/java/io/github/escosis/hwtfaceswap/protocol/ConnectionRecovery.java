@@ -90,7 +90,23 @@ public final class ConnectionRecovery {
         if ("PERMISSION_REQUIRED".equals(cause)) return "缺少附近设备权限，无法建立通讯通道。";
         if ("PAIRING_REJECTED".equals(cause)) return "系统配对被拒绝或取消，请在手机和手表上重新配对。";
         if (c.startsWith("WATCHFACE_OPERATION_UNCERTAIN_RECONNECT"))
-            return "上一次文件操作的结果无法确认，请重新连接后先刷新列表再操作。";
+            return "上一次表盘操作的结果无法确认，请重新连接后先刷新列表再操作。";
+        if (c.equals("LIST_QUERY_TIMEOUT"))
+            return "未收到本次表盘列表回复。请重新连接后刷新；这不表示手表没有表盘。";
+        if (c.startsWith("LEGACY_BR_SECURE_BOND_REQUIRED"))
+            return "此旧式连接需要已完成系统配对的安全经典蓝牙通道。请先确认蓝牙配对。";
+        if (c.startsWith("LEGACY_NORMAL_AUTH_UNSUPPORTED") || c.startsWith("LEGACY_BR_LINK_UNSUPPORTED"))
+            return "手表报告的旧式链路参数不在当前支持范围内。腕镜未尝试其他认证方式。";
+        if (c.startsWith("LEGACY_BR_VERSION_UNSUPPORTED_"))
+            return "手表报告的旧式认证版本尚不支持（" + c.substring("LEGACY_BR_VERSION_UNSUPPORTED_".length()) + "）。";
+        if (c.startsWith("LEGACY_BR_STATUS_"))
+            return "手表未返回受支持的旧式连接状态，认证没有开始。请保存连接日志。";
+        if (c.startsWith("LEGACY_BR_AUTH_REJECTED") || c.startsWith("LEGACY_BR_PROOF_"))
+            return "手表拒绝了旧式认证，或认证证明无法验证。腕镜已停止连接，没有更改配对。";
+        if (c.startsWith("LEGACY_BR_APP_ENVELOPE_UNSUPPORTED"))
+            return "手表使用了当前不支持的旧式应用加密封装。腕镜没有切换封装或重试操作。";
+        if (c.startsWith("AUTH_TYPE_UNSUPPORTED"))
+            return "该手表选择的认证类型不受支持，连接已在认证阶段停止。";
         return c.isEmpty() ? "连接未完成" : "连接未完成：" + c;
     }
 }

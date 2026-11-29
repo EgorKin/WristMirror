@@ -52,10 +52,17 @@ public final class FacePolicy {
      * 但这不允许新文件、特殊配置、版本改写或推定许可；未知/无效资源仍禁用。
      */
     public static boolean canActivate(TlvView.Face face) {
+        if(canActivateExtendedId(face))return true;
         if(!typeObserved(face) || !face.validResource())return false;
         if((face.type.longValue()&~KNOWN_RAW_BITS)!=0)return false;
         long expand=effectiveExpandType(face);
         return expand>=0 && expand<=EXPAND_STICKER;
+    }
+
+    /** The verified modern-list marker qualifies only for installed-resource activation, not deletion or replacement. */
+    static boolean canActivateExtendedId(TlvView.Face face) {
+        return typeObserved(face) && face.extendedIdBytes>0 &&
+                (face.type&~CURRENT)==EDITABLE && effectiveExpandType(face)==0;
     }
 
     /**
@@ -64,6 +71,7 @@ public final class FacePolicy {
      */
     public static String kind(TlvView.Face face) {
         if(face==null)return "类型未确认";
+        if(face.extendedIdBytes!=0)return "长编号表盘";
         String special=null;
         if(has(face,VIDEO)||expand(face,EXPAND_VIDEO))special="视频表盘";
         if(has(face,PHOTO)||expand(face,EXPAND_PHOTO))special="相册表盘";

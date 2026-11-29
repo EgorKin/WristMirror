@@ -218,16 +218,28 @@ internal fun FacesScreen(
         if (pageOperationCardVisible(state.operation)) {
             item(key = "operation") { OperationCard(state.operation) }
         }
-        item(key = "list_heading") { SectionHeading("全部表盘（${state.faces.size}）") }
+        item(key = "list_heading") {
+            SectionHeading(when {
+                state.listReady -> "全部表盘（${state.faces.size}）"
+                state.faces.isNotEmpty() -> "已读取的表盘（${state.faces.size}）"
+                else -> "表盘列表"
+            })
+        }
         if (state.faces.isEmpty()) {
             item(key = "empty") {
                 EmptyCard(
                     title = when {
                         state.listRefreshing -> "正在读取表盘"
                         state.listReady -> "手表返回了空列表"
-                        else -> "等待读取表盘"
+                        else -> "尚未读取到表盘"
                     },
-                    message = if (state.connected) "点击刷新，等待手表返回表盘列表。" else "请先前往设备页连接手表。",
+                    message = when {
+                        state.connected && state.quarantine -> "请重新连接手表后刷新列表。"
+                        state.listRefreshing -> "正在等待手表返回表盘列表。"
+                        state.listReady -> "可选择 HWT 文件，尝试直接安装表盘。"
+                        state.connected -> "点击刷新，等待手表返回表盘列表。"
+                        else -> "请先前往设备页连接手表。"
+                    },
                     icon = WatchIcons.Faces,
                 )
             }

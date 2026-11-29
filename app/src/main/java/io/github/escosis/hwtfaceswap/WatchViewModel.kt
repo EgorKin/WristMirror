@@ -104,11 +104,11 @@ class WatchViewModel(application: Application) : AndroidViewModel(application), 
         private fun successfulHistory(runtime: AppRuntime, store: SavedWatchStore, s: AppRuntime.Snapshot): List<SavedWatch>? {
             if(s.epoch != runtime.connection.epoch()) return null
             if(queuedConnectEpoch != null && queuedConnectEpoch != s.epoch) queuedConnectEpoch = null
-            if(s.code != "READY" || !s.ready || !runtime.connection.ready() || queuedConnectEpoch != null) return null
+            if(!s.ready || !runtime.connection.ready() || queuedConnectEpoch != null) return null
             val current = runtime.snapshot()
             val address = SavedWatchStore.canonicalAddress(runtime.connection.address()) ?: return null
             if(runtime.unpair.blocksAddress(address) || runtime.secure.removals().blocked(address)) return null
-            if(current.epoch != s.epoch || current.code != "READY" || !current.ready || runtime.connection.epoch() != s.epoch ||
+            if(current.epoch != s.epoch || !current.ready || runtime.connection.epoch() != s.epoch ||
                 !s.deviceAddress.equals(address, true) || !current.deviceAddress.equals(address, true)) return null
             val journal = runtime.secure.removals()
             val generation = journal.generation(address)
@@ -138,7 +138,7 @@ class WatchViewModel(application: Application) : AndroidViewModel(application), 
                     // 只在首个 READY/型号/序列号回调返回、界面可见之前同步保存；传输进度不在 actor 重读历史。
                     // 此小锁只去重，读取运行时快照和 journal 之前已释放；紧接断开也不丢失已取得身份字段。
                     val newIdentity = synchronized(this) {
-                        if(snapshot.code != "READY" || !snapshot.ready ||
+                        if(!snapshot.ready ||
                             identityEpoch == snapshot.epoch && identityModel == snapshot.deviceModel && identitySerial == snapshot.serialNumber) false
                         else { identityEpoch = snapshot.epoch; identityModel = snapshot.deviceModel; identitySerial = snapshot.serialNumber; true }
                     }
@@ -260,6 +260,9 @@ class WatchViewModel(application: Application) : AndroidViewModel(application), 
         "SYSTEM_PAIRING" -> "等待系统配对"
         "LINK_PARAMS", "DEVICE_STATUS" -> "读取链路参数"
         "SECURITY", "LITE_AUTH", "ISO_AUTH", "BOND_PARAMS", "BOND_KEY" -> "验证设备认证"
+        "LEGACY_AUTH" -> "验证旧式设备认证"
+        "LEGACY_PRODUCT", "LEGACY_SERVICES", "LEGACY_COMMANDS" -> "读取旧式设备信息和能力"
+        "LEGACY_READY" -> "已连接（旧式蓝牙）"
         "PIN_REQUEST", "PIN_INPUT" -> "等待配对码"
         "VERIFY_SESSION" -> "验证当前会话密钥"
         "COMMAND_CAPS", "EXPAND_CAPS" -> "认证已通过，读取设备能力"
@@ -361,6 +364,7 @@ class WatchViewModel(application: Application) : AndroidViewModel(application), 
         }
         // 就绪状态优先于本地排队标记，连接完成后不再保留“正在连接”。
         if(s.ready) queuedConnectEpoch = null
+        val listMessage = watchfaceListError(s.message)
         mutable.update { old -> old.copy(phaseCode = s.code, connectionEpoch = s.epoch,
             phase = if(queuedConnectEpoch != null) "连接手表" else phaseLabel(s.code), detail = connectionDetail(s),
             connected = s.ready, connecting = UiPolicy.connecting(s.ready, s.connecting, queuedConnectEpoch != null),
@@ -372,12 +376,12 @@ class WatchViewModel(application: Application) : AndroidViewModel(application), 
             selectedId = null, operation = op, replacementDialog = replacement, deletionDialog = deletion, activationDialog = activation, needsPin = s.needsPin, pinMessage = s.pinMessage,
             rebindCount = s.rebind, quarantine = (s.failed && !s.ready) || runtime.watchfaces.reconnectRequired(s.epoch),
             statusMessage = when {
-                s.message == "WIRE_FACE_LIST_INCOMPLETE" -> runtimeError(s.kind, s.stage, s.message)
+                listMessage != null -> listMessage
                 s.kind == "replacement" && s.stage == "PRECHECK_FAILED" && s.message.isNotBlank() -> replacementError(s.message)
                 s.kind == "deletion" && s.stage == "PRECHECK_FAILED" && s.message.isNotBlank() -> deletionError(s.message)
                 s.kind == "activation" && s.stage == "PRECHECK_FAILED" && s.message.isNotBlank() -> activationError(s.message)
-                s.message.isNotBlank() -> s.message
-                (s.ready && old.phaseCode != "READY") || (old.listRefreshing && !s.listRefreshing) -> ""
+                s.message.isNotBlank() -> OperationFailureText.forReason(s.message) ?: s.message
+                (s.ready && (!old.connected || old.connectionEpoch != s.epoch)) || (old.listRefreshing && !s.listRefreshing) -> ""
                 else -> old.statusMessage
             }) }
         if(s.message != lastRuntimeMessage) {
@@ -758,7 +762,7 @@ class WatchViewModel(application: Application) : AndroidViewModel(application), 
         if(!closed && !removalWorking() && !removalBlocks(runtime.connection.address()) && !preparing && startingOperation == null && deletionPreparation == null && !replacementActive()) {
             mutable.update { it.copy(statusMessage = "") }
             runtime.logs.record("列表刷新", "请求读取手表表盘列表")
-            runtime.watchfaces.refresh()
+            runtime.watchfaces.refresh(mutable.value.connectionEpoch)
         }
     }
     @Deprecated("Global face selection is disabled; use the row-scoped action overloads")
@@ -784,16 +788,25 @@ class WatchViewModel(application: Application) : AndroidViewModel(application), 
         "SELECT_EXISTING_ACTIVATABLE_FACE" -> "该表盘的资源或类型未确认，不能启用"
         else -> "启用未开始：$code"
     }
+    private fun watchfaceListError(code: String): String? = when(code) {
+        "WIRE_FACE_LIST_NO_USABLE_ROWS", "WIRE_FACE_LIST_ENTRY_UNSUPPORTED", "WIRE_FACE_LIST_ROOT_MISSING" -> "手表未返回可识别的表盘列表；这不表示列表为空。请重新连接后刷新。"
+        "WIRE_FACE_LIST_OVERLONG_TEXT" -> "手表返回的表盘编号或版本过长。已识别的条目仅供查看；请在手表上核对表盘，再刷新列表。"
+        "WIRE_CLASSIC_LIST_INCOMPLETE", "WIRE_FACE_LIST_INCOMPLETE_READ_ONLY" -> "手表返回的表盘列表不完整。仅显示已识别的条目，请刷新后再操作。"
+        "LIST_QUERY_TIMEOUT_RECONNECT" -> "未收到表盘列表回复。这不表示列表为空，请重新连接后刷新。"
+        "DEVICE_LIST_ERROR" -> "手表未返回有效列表，请重新刷新"
+        "WIRE_FACE_LIST_INCOMPLETE" -> "手表列表有条目缺少版本等必需字段；该条目不会作为操作目标，其他表盘照常可用"
+        else -> null
+    }
     private fun runtimeError(kind: String, stage: String, code: String): String {
+        watchfaceListError(code)?.let { return it }
         if(kind == "replacement" && stage == "PRECHECK_FAILED") return replacementError(code)
         if(kind == "deletion" && stage == "PRECHECK_FAILED") return deletionError(code)
         if(kind == "activation" && stage == "PRECHECK_FAILED") return activationError(code)
+        // 设备在文件登记阶段已明确拒绝数量/空间时，提示与进度条正文保持一致。
+        OperationFailureText.forReason(code)?.let { return it }
         return when(code) {
             "WATCHFACE_OPERATION_BUSY", "WAIT_FOR_CURRENT_OPERATION_OR_QUERY" -> "请等待当前操作或查询完成"
             "CONNECT_AND_AUTHENTICATE_FIRST" -> "请先连接手表后重试"
-            "LIST_QUERY_TIMEOUT_RECONNECT" -> "读取表盘列表超时，请重新连接后刷新"
-            "DEVICE_LIST_ERROR" -> "手表未返回有效列表，请重新刷新"
-            "WIRE_FACE_LIST_INCOMPLETE" -> "手表列表有条目缺少版本等必需字段；该条目不会作为操作目标，其他表盘照常可用"
             "RECONNECT_AFTER_UNCERTAIN_FILE_RESULT" -> "上次操作尚未可靠收尾，请重新连接后刷新"
             "DELETE_PREPARATION_CHANGED" -> "所选表盘已变化，请刷新列表后重新选择"
             else -> "操作未完成：$code"
@@ -1150,7 +1163,7 @@ class WatchViewModel(application: Application) : AndroidViewModel(application), 
             if(!runtime.openActivationDialog(request, title)) throw Core.Fault("WATCHFACE_OPERATION_BUSY")
             fileOnlyPreview = true
             apply(runtime.snapshot())
-            runtime.logs.record("ACTIVATE_UI_REQUEST", "id=${actual.id} version=${actual.version} captured_epoch=$epoch token_consumed=true original_version=true file_budget=0")
+            runtime.logs.record("ACTIVATE_UI_REQUEST", "id=${actual.diagnosticId()} version=${actual.version} captured_epoch=$epoch token_consumed=true original_version=true file_budget=0")
             val current = currentActivationFace(row)
             if(runtime.watchfaces.busy()) throw Core.Fault("WATCHFACE_OPERATION_BUSY")
             runtime.watchfaces.beginActivation(current, epoch, request)

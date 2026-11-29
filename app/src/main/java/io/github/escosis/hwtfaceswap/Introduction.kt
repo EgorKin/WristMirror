@@ -87,7 +87,7 @@ internal object IntroductionPolicy {
         libraryFinished && nativeDisposed && canFinishDismissal(ownerAlive, acknowledgedHere, finished, current)
 }
 
-internal data class IntroductionTextPart(val text: String, val url: String? = null)
+internal data class IntroductionTextPart(val text: String, val url: String? = null, val bold: Boolean = false)
 internal data class IntroductionListItem(val parts: List<IntroductionTextPart>) {
     val text: String get() = parts.joinToString("") { it.text }
 }
@@ -99,18 +99,19 @@ internal object IntroductionContent {
     const val VMALL_URL = "https://www.vmall.com"
     val markdown = """
         ### 项目说明
-        - 一个华为手表表盘管理和第三方 HWT 表盘安装工具，面向绝大多数采用兼容表盘协议的 WATCH、GT、FIT 等系列设备，第三方表盘安装通过替换法支持直装法失灵的新鸿蒙版本。
+        - 腕镜是一款用于管理华为手表表盘和安装第三方 HWT 表盘的 Android 应用，提供**直接安装**和**替换已有表盘**两种方式（其中替换法支持直装法失灵的新鸿蒙版本），支持采用兼容表盘协议的 WATCH、GT、FIT、BAND 等设备。
+        - 该版本（1.2.1）改善了部分华为手表的连接与表盘列表兼容性。可识别的长编号表盘现在也能从原有的「启用」入口切换。
         ### 使用建议
-        - 使用前请先退出运动健康并清理其后台，避免同时占用连接通道导致操作失败。
-        - 建议使用内置功能获取华为 ID。填写错误可能导致手表询问是否清空数据，遇到此提示请勿确认，应取消并核对配置。
-        - 替换会覆盖原表盘，请先从运动健康下载免费表盘（建议从“官方免费表盘”中下载而非“表盘市场”中），或选择不再使用的表盘作为目标。原表盘仍在商店提供时，可重新下载恢复。
+        - 使用前请先**退出运动健康并清理其后台**，避免同时占用连接通道导致操作失败。
+        - 建议使用内置功能**获取华为 ID**。填写错误可能导致手表询问是否清空数据，遇到此提示请勿确认，应取消并核对配置。
+        - 替换会**覆盖原表盘**，请先从运动健康下载免费表盘（建议从“官方免费表盘”中下载而非“表盘市场”中），或选择不再使用的表盘作为目标。原表盘可重新从运动健康中下载恢复。
         - WATCH 系列全能模式使用 XML 或兼容格式直装，不支持替换；WATCH 省电模式以及 GT、FIT 等系列使用 BIN 资源，直装适用于固件 6.0.0.32 之前，较新固件可尝试替换。
-        - WATCH 系列切换模式后，若无法连接，可先断开连接，再使用“重新协议绑定”。
+        - WATCH 系列切换模式后，若无法连接，可先断开连接，再使用**重新协议绑定**。
     """.trimIndent()
 
     val sections: List<IntroductionSection> = parse(markdown)
 
-    /** 仅解析内置三级标题和列表，条目按普通文本显示，不生成可点击链接。 */
+    /** 仅解析内置三级标题、列表与行内加粗，不生成可点击链接。 */
     internal fun parse(source: String): List<IntroductionSection> {
         val sections = mutableListOf<IntroductionSection>()
         var title: String? = null
@@ -127,12 +128,32 @@ internal object IntroductionContent {
                     title = line.removePrefix("### ")
                 }
                 line.startsWith("- ") && title != null -> {
-                    val text = line.removePrefix("- ")
-                    items += IntroductionListItem(listOf(IntroductionTextPart(text)))
+                    items += IntroductionListItem(parseInlineBold(line.removePrefix("- ")))
                 }
             }
         }
         finishSection()
         return sections.toList()
+    }
+
+    /** 解析成对的 `**内容**`；空白或未闭合的标记按原文显示。 */
+    internal fun parseInlineBold(text: String): List<IntroductionTextPart> {
+        val parts = mutableListOf<IntroductionTextPart>()
+        var plainStart = 0
+        var cursor = 0
+        while (true) {
+            val open = text.indexOf("**", cursor)
+            if (open < 0) break
+            val close = text.indexOf("**", open + 2)
+            if (close < 0) break
+            cursor = close + 2
+            val content = text.substring(open + 2, close)
+            if (content.isBlank()) continue
+            if (open > plainStart) parts += IntroductionTextPart(text.substring(plainStart, open))
+            parts += IntroductionTextPart(content, bold = true)
+            plainStart = cursor
+        }
+        if (plainStart < text.length) parts += IntroductionTextPart(text.substring(plainStart))
+        return parts
     }
 }
